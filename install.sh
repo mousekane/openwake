@@ -87,6 +87,6 @@ docker compose up -d
 echo ""
 echo "完成！内网管理页：http://<OpenWrt-IP>:5155（有密码、有设置）"
 echo "首次打开先设置管理密码；然后在页面填：Cloudflare Token + 域名、Win PC 的 IP/MAC/SSH 账号。"
-echo "AI agent 接入：在管理页 Agent 接入卡片生成密钥，MCP 地址 http://<OpenWrt-IP>:5155/mcp。"
+echo "AI agent 接入：MCP 仅宿主机本机回环，SSH 登录宿主机后调 http://127.0.0.1:5155/mcp，没有其它途径。"
 echo "不要把任何端口转发到外网。"
 echo "更新：重跑本脚本，或 cd $DIR && docker compose pull && docker compose up -d"

@@ -13,7 +13,7 @@ input,select{width:100%;padding:9px 10px;border-radius:8px;border:1px solid #475
 .mono{font-family:ui-monospace,monospace;word-break:break-all}.muted{color:#94a3b8;font-size:13px}.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#e2e8f0;color:#0f172a;padding:10px 18px;border-radius:20px;display:none;z-index:9}
 a{color:#60a5fa}
 </style></head><body><div class="wrap">
-<div style="background:#1e3a5f;border:1px solid #3b82f6;border-radius:12px;padding:12px 14px;margin-bottom:14px;font-size:14px">💡 只有 <b>5155</b> 一个端口（管理页 + MCP），<b>仅局域网</b>：不要把任何端口转发到外网，公网来源会被直接拒绝。AI agent 通过 MCP（<span class="mono">/mcp</span>）带密钥调用，密钥在下方生成。</div>
+<div style="background:#1e3a5f;border:1px solid #3b82f6;border-radius:12px;padding:12px 14px;margin-bottom:14px;font-size:14px">💡 只有 <b>5155</b> 一个端口（管理页 + MCP），<b>仅局域网</b>：不要把任何端口转发到外网，公网来源会被直接拒绝。AI agent 通过 MCP（<span class="mono">/mcp</span>）调用，但只允许宿主机本机回环来源：先 SSH 登录 OpenWrt，再调 <span class="mono">127.0.0.1:5155/mcp</span>，不暴露公网，没有其它途径。</div>
 <h1>OpenWake</h1><div class="sub">DDNS · Wake-on-LAN · SSH 开关机 · MCP · 端口 5155 · 仅局域网</div>
 
 <div id="authCard" class="card" style="display:none">
@@ -38,13 +38,7 @@ a{color:#60a5fa}
   </div>
 
   <div class="card"><h2>Agent 接入（MCP）</h2>
-    <div id="agentKeyBox" class="muted">加载中…</div>
-    <div id="agentKeyOnce" class="mono" style="display:none;background:#0f172a;border:1px solid #f59e0b;border-radius:10px;padding:10px;margin-top:10px"></div>
-    <div class="row" style="margin-top:10px">
-      <button onclick="genAgentKey()">生成 / 轮换密钥</button>
-      <button class="warn" onclick="revokeAgentKey()">吊销密钥</button>
-    </div>
-    <p class="muted">MCP 地址：<span class="mono">http://&lt;OpenWrt-IP&gt;:5155/mcp</span>（Streamable HTTP），带 Bearer 密钥调用。密钥只在生成时显示一次，服务端只存 SHA-256 哈希，丢了只能重新生成；轮换后旧密钥立即失效。工具：health / status / audit / pc_wake / pc_shutdown / pc_restart / openwrt_poweroff / ddns_refresh。</p>
+    <p class="muted">MCP 只允许宿主机本机回环来源调用，没有其它途径：agent 先 SSH 登录 OpenWrt 宿主机，再在宿主机上调 <span class="mono">http://127.0.0.1:5155/mcp</span>（Streamable HTTP）。局域网其它设备与公网来源一律拒绝，也不要用反向代理把 /mcp 暴露到公网。工具：health / status / audit / pc_wake / pc_shutdown / pc_restart / openwrt_poweroff / ddns_refresh。</p>
   </div>
 
   <div class="card"><h2>配置 <button class="ghost" onclick="toggleCfg()">展开 / 收起</button></h2>
@@ -91,14 +85,11 @@ async function init(){
     document.getElementById('authBtn').onclick=async()=>{const pw=document.getElementById('authPw').value;try{await api('/api/login','POST',{password:pw});location.reload()}catch(e){toast(e.message)}};
   }else{main.style.display='block';await loadAll();setInterval(loadStatus,15000)}
 }
-async function loadAll(){await loadStatus();await loadCfg();await loadAgentKey()}
-async function loadAgentKey(){try{const r=await api('/api/agent-key');document.getElementById('agentKeyBox').textContent=r.agent_key_set?'密钥状态：已设置（MCP 可用）':'密钥状态：未设置，生成后 MCP 才能调用'}catch(e){document.getElementById('agentKeyBox').textContent='密钥状态加载失败：'+e.message}}
-async function genAgentKey(){if(!confirm('生成新密钥后旧密钥立即失效，确定？'))return;try{const r=await api('/api/agent-key','POST',{});const box=document.getElementById('agentKeyOnce');box.style.display='block';box.textContent='新密钥（只显示这一次，请立即保存）：'+r.key;toast('密钥已生成');await loadAgentKey();await loadStatus()}catch(e){toast(e.message)}}
-async function revokeAgentKey(){if(!confirm('吊销后 MCP 立即不可用，确定？'))return;try{const r=await api('/api/agent-key','DELETE');document.getElementById('agentKeyOnce').style.display='none';toast(r.message);await loadAgentKey();await loadStatus()}catch(e){toast(e.message)}}
+async function loadAll(){await loadStatus();await loadCfg()}
 async function loadStatus(){
   try{const s=await api('/api/status');
     document.getElementById('ddnsBox').innerHTML='DDNS：'+(s.ddns.enabled?'已启用':'未启用')+' · 域名 '+(s.ddns.domain||'未填')+'<br>IPv4 '+(s.ddns.ipv4||'-')+' · IPv6 '+(s.ddns.ipv6||'-')+'<br>上次更新 '+(s.ddns.last_update||'-')+(s.ddns.last_error?('<br><span style="color:#f87171">错误：'+s.ddns.last_error+'</span>'):'');
-    document.getElementById('accessBox').innerHTML='<span class="muted">版本 '+(s.version||'')+' · MCP 密钥：'+(s.agent_key_set?'已设置':'未设置（在下方 Agent 接入卡片生成）')+'</span>';
+    document.getElementById('accessBox').innerHTML='<span class="muted">版本 '+(s.version||'')+' · MCP：仅宿主机本机回环（SSH 登录后调 127.0.0.1:5155/mcp）'+'</span>';
     document.getElementById('owBox').innerHTML='<span class="dot '+(s.openwrt.online?'on':'off')+'"></span> '+s.openwrt.host+' '+(s.openwrt.online?'在线':'离线')+'（'+(s.openwrt.method||'')+'，'+(s.openwrt.checked_at||'')+'）';
     document.getElementById('pcBox').innerHTML=s.pcs.map(p=>`<div class="card"><h2>${p.name||p.id}</h2>
       <div><span class="dot ${p.online?'on':'off'}"></span> ${p.online?'已开机':'已关机'} · ${p.ip} · ${p.mac} <span class="muted">（${p.method||''}${p.last_seen?'，上次在线 '+p.last_seen:''}）</span></div>

@@ -45,13 +45,12 @@ type DDNSConfig struct {
 }
 
 type Config struct {
-	AdminHash    string        `json:"admin_hash"`               // bcrypt，空 = 未设置，需先走 /setup
-	Port         int           `json:"port"`                     // 唯一端口：5155 管理页 + MCP，仅局域网，不要转发到外网
-	TLSMode      string        `json:"tls_mode"`                 // http | https（https 且无证书时自动生成自签名证书）
-	AgentKeyHash string        `json:"agent_key_hash,omitempty"` // MCP Bearer 密钥的 SHA-256 哈希，明文只在生成时回显一次
-	DDNS         DDNSConfig    `json:"ddns"`
-	PCs          []PCConfig    `json:"pcs"`
-	OpenWrt      SSHHostConfig `json:"openwrt"`
+	AdminHash string        `json:"admin_hash"` // bcrypt，空 = 未设置，需先走 /setup
+	Port      int           `json:"port"`       // 唯一端口：5155 管理页 + MCP，仅局域网，不要转发到外网
+	TLSMode   string        `json:"tls_mode"`   // http | https（https 且无证书时自动生成自签名证书）
+	DDNS      DDNSConfig    `json:"ddns"`
+	PCs       []PCConfig    `json:"pcs"`
+	OpenWrt   SSHHostConfig `json:"openwrt"`
 }
 
 var (
@@ -205,7 +204,7 @@ func maskedConfig(c *Config) map[string]any {
 		})
 	}
 	return map[string]any{
-		"port": c.Port, "tls_mode": c.TLSMode, "agent_key_set": c.AgentKeyHash != "",
+		"port": c.Port, "tls_mode": c.TLSMode,
 		"ddns": map[string]any{
 			"enabled": c.DDNS.Enabled, "domain": c.DDNS.Domain,
 			"token_set": c.DDNS.Token != "", "enable_v4": c.DDNS.EnableV4,

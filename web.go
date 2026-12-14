@@ -25,7 +25,7 @@ import (
 //go:embed web/index.html
 var indexHTML []byte
 
-const appVersion = "2.0.2"
+const appVersion = "2.1.0"
 
 func hashPassword(pw string) (string, error) {
 	h, err := bcrypt.GenerateFromPassword([]byte(pw), bcrypt.DefaultCost)
@@ -224,7 +224,6 @@ func routes() http.Handler {
 				"last_success": dOk,
 			},
 			"port": c.Port, "tls_mode": c.TLSMode, "version": appVersion,
-			"agent_key_set": c.AgentKeyHash != "",
 		})
 	})
 
@@ -411,9 +410,8 @@ func routes() http.Handler {
 		writeJSON(w, 200, map[string]any{"ok": true, "message": "已保存（改端口/TLS 需重启容器生效）"})
 	})
 
-	// Agent 接入（agent.go）：只走 MCP；密钥管理走管理页登录态
+	// Agent 接入（agent.go）：只走 MCP，仅宿主机本机回环来源
 	mux.HandleFunc("/mcp", mcpHandler)
-	mux.HandleFunc("/api/agent-key", agentKeyHandler)
 
 	// 全部路由仅局域网来源（代码层强制，不只靠路由器不转发）
 	return lanOnly(mux)

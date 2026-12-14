@@ -1,20 +1,15 @@
 package main
 
 // Agent 接入层：只走 MCP（Streamable HTTP 无状态）。
-// 鉴权两条路：局域网客户端带 Bearer 密钥；或开启 OW_TRUST_LOOPBACK=1 后，
-// 宿主机本机回环来源（127.0.0.1/::1，如经 SSH 登录宿主机后 curl 本机 MCP）
-// 免密钥——能登录宿主机本身已是最高权限。注意：开启回环信任后不要再用
-// 同机反向代理把 /mcp 暴露到公网，代理转发进来的请求同样是回环来源，
-// 会绕过密钥。仅局域网：所有路由先过
-// lanOnly 中间件（私有网段 + 回环 + 链路本地），公网来源直接拒绝，
-// 不依赖“路由器不转发端口”这一层。密钥在 5155 管理页生成/轮换/吊销，
-// 只回显一次，服务端只存 SHA-256 哈希（config.json 的 agent_key_hash）。
+// 为了不把服务暴露在公网上，MCP 只允许宿主机本机回环来源
+// （127.0.0.1/::1）调用：agent 先 SSH 登录 OpenWrt 宿主机，
+// 再在宿主机上调 http://127.0.0.1:5155/mcp，没有其它途径。
+// 局域网其它设备与公网
+// 来源一律拒绝；也不要用同机反向代理把 /mcp 暴露到公网，
+// 代理转发进来的请求同样是回环来源。管理页仍仅局域网 +
+// 管理密码，不受影响。
 
 import (
-	"crypto/rand"
-	"crypto/sha256"
-	"crypto/subtle"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -49,9 +44,6 @@ func isLoopbackAddr(remoteAddr string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// trustLoopback 由环境变量 OW_TRUST_LOOPBACK=1 开启，默认关。
-func trustLoopback() bool { return os.Getenv("OW_TRUST_LOOPBACK") == "1" }
-
 func lanOnly(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !isLANAddr(r.RemoteAddr) {
@@ -62,84 +54,18 @@ func lanOnly(next http.Handler) http.Handler {
 	})
 }
 
-// ---- 密钥 ----
-
-func hashAgentKey(key string) string {
-	sum := sha256.Sum256([]byte(key))
-	return hex.EncodeToString(sum[:])
-}
-
-func newAgentKey() string {
-	b := make([]byte, 32)
-	_, _ = rand.Read(b)
-	return "owk_" + hex.EncodeToString(b)
-}
-
-func agentKeySet() bool { return getConfig().AgentKeyHash != "" }
+// ---- MCP 鉴权：仅宿主机本机回环 ----
 
 func agentAuthed(r *http.Request) bool {
-	if trustLoopback() && isLoopbackAddr(r.RemoteAddr) {
-		return true
-	}
-	stored := getConfig().AgentKeyHash
-	if stored == "" {
-		return false
-	}
-	h := r.Header.Get("Authorization")
-	if !strings.HasPrefix(h, "Bearer ") {
-		return false
-	}
-	key := strings.TrimSpace(strings.TrimPrefix(h, "Bearer "))
-	if key == "" {
-		return false
-	}
-	got := hashAgentKey(key)
-	return subtle.ConstantTimeCompare([]byte(got), []byte(stored)) == 1
+	return isLoopbackAddr(r.RemoteAddr)
 }
 
 func requireAgentAuth(w http.ResponseWriter, r *http.Request) bool {
 	if !agentAuthed(r) {
-		w.Header().Set("WWW-Authenticate", "Bearer")
-		writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "未授权：需要有效的 Bearer 密钥（在 5155 管理页生成）"})
+		writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "MCP 仅允许宿主机本机调用：先 SSH 登录 OpenWrt 宿主机，再调 http://127.0.0.1:5155/mcp"})
 		return false
 	}
 	return true
-}
-
-// 管理页密钥管理：生成/轮换（POST，只回显一次）、吊销（DELETE）、状态（GET）。
-// 必须已设置管理密码且已登录，未设密码的 setup 阶段不许生成。
-func agentKeyHandler(w http.ResponseWriter, r *http.Request) {
-	if getConfig().AdminHash == "" || !authed(r) {
-		writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "未登录"})
-		return
-	}
-	switch r.Method {
-	case "GET":
-		writeJSON(w, 200, map[string]any{"ok": true, "agent_key_set": agentKeySet()})
-	case "POST":
-		key := newAgentKey()
-		cfgMu.Lock()
-		cfg.AgentKeyHash = hashAgentKey(key)
-		err := saveConfigLocked()
-		cfgMu.Unlock()
-		if err != nil {
-			writeJSON(w, 500, map[string]any{"ok": false, "error": err.Error()})
-			return
-		}
-		writeJSON(w, 200, map[string]any{"ok": true, "key": key, "message": "密钥只显示这一次，请立即保存；服务端只存哈希，丢失只能重新生成"})
-	case "DELETE":
-		cfgMu.Lock()
-		cfg.AgentKeyHash = ""
-		err := saveConfigLocked()
-		cfgMu.Unlock()
-		if err != nil {
-			writeJSON(w, 500, map[string]any{"ok": false, "error": err.Error()})
-			return
-		}
-		writeJSON(w, 200, map[string]any{"ok": true, "message": "密钥已吊销"})
-	default:
-		writeJSON(w, 405, map[string]any{"ok": false, "error": "method"})
-	}
 }
 
 // ---- 审计日志：最近 100 条，持久化到数据目录 audit.json，重启不丢 ----
