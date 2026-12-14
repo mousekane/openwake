@@ -16,4 +16,7 @@ services:
     environment:
       # 可选：首次启动的初始值，页面保存后以页面配置为准
       # - CF_DOMAIN=wake.example.com
+      # 回环信任：=1 时宿主机本机调用 MCP 免密钥（agent 经 SSH 登录宿主机后
+      # curl http://127.0.0.1:5155/mcp）。开启后不要用同机反代暴露 /mcp。
+      - OW_TRUST_LOOPBACK=${OW_TRUST_LOOPBACK:-0}
       - TZ=Asia/Shanghai

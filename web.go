@@ -25,7 +25,7 @@ import (
 //go:embed web/index.html
 var indexHTML []byte
 
-const appVersion = "2.0.1"
+const appVersion = "2.0.2"
 
 func hashPassword(pw string) (string, error) {
 	h, err := bcrypt.GenerateFromPassword([]byte(pw), bcrypt.DefaultCost)

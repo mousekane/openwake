@@ -1,6 +1,11 @@
 package main
 
-// Agent 接入层：只走 MCP（Streamable HTTP 无状态），一把 Bearer 密钥。仅局域网：所有路由先过
+// Agent 接入层：只走 MCP（Streamable HTTP 无状态）。
+// 鉴权两条路：局域网客户端带 Bearer 密钥；或开启 OW_TRUST_LOOPBACK=1 后，
+// 宿主机本机回环来源（127.0.0.1/::1，如经 SSH 登录宿主机后 curl 本机 MCP）
+// 免密钥——能登录宿主机本身已是最高权限。注意：开启回环信任后不要再用
+// 同机反向代理把 /mcp 暴露到公网，代理转发进来的请求同样是回环来源，
+// 会绕过密钥。仅局域网：所有路由先过
 // lanOnly 中间件（私有网段 + 回环 + 链路本地），公网来源直接拒绝，
 // 不依赖“路由器不转发端口”这一层。密钥在 5155 管理页生成/轮换/吊销，
 // 只回显一次，服务端只存 SHA-256 哈希（config.json 的 agent_key_hash）。
@@ -35,6 +40,18 @@ func isLANAddr(remoteAddr string) bool {
 	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()
 }
 
+func isLoopbackAddr(remoteAddr string) bool {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		host = remoteAddr
+	}
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	return ip != nil && ip.IsLoopback()
+}
+
+// trustLoopback 由环境变量 OW_TRUST_LOOPBACK=1 开启，默认关。
+func trustLoopback() bool { return os.Getenv("OW_TRUST_LOOPBACK") == "1" }
+
 func lanOnly(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !isLANAddr(r.RemoteAddr) {
@@ -61,6 +78,9 @@ func newAgentKey() string {
 func agentKeySet() bool { return getConfig().AgentKeyHash != "" }
 
 func agentAuthed(r *http.Request) bool {
+	if trustLoopback() && isLoopbackAddr(r.RemoteAddr) {
+		return true
+	}
 	stored := getConfig().AgentKeyHash
 	if stored == "" {
 		return false
