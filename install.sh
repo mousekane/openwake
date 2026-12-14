@@ -4,7 +4,7 @@
 #     curl -fsSL https://raw.githubusercontent.com/mousekane/openwake/main/install.sh | sh
 #   大陆加速（脚本与 compose 走自建 gh-proxy，镜像默认走 dockerproxy 镜像）：
 #     curl -fsSL https://gh.19901980.xyz/https://raw.githubusercontent.com/mousekane/openwake/main/install.sh | sh
-# 只有一个端口 5155（管理页 + MCP + REST），仅局域网，不要转发到外网。
+# 只有一个端口 5155（管理页 + MCP），仅局域网，不要转发到外网。
 # 重复执行即升级：会先备份已有配置与旧 compose，不清数据卷、配置不丢。
 #
 # 可选环境变量：

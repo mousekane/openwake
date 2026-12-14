@@ -25,7 +25,7 @@ import (
 //go:embed web/index.html
 var indexHTML []byte
 
-const appVersion = "2.0.0"
+const appVersion = "2.0.1"
 
 func hashPassword(pw string) (string, error) {
 	h, err := bcrypt.GenerateFromPassword([]byte(pw), bcrypt.DefaultCost)
@@ -411,9 +411,8 @@ func routes() http.Handler {
 		writeJSON(w, 200, map[string]any{"ok": true, "message": "已保存（改端口/TLS 需重启容器生效）"})
 	})
 
-	// Agent 接入（agent.go）：MCP + REST 共用密钥；密钥管理走管理页登录态
+	// Agent 接入（agent.go）：只走 MCP；密钥管理走管理页登录态
 	mux.HandleFunc("/mcp", mcpHandler)
-	mux.HandleFunc("/api/v1/agent/", agentREST)
 	mux.HandleFunc("/api/agent-key", agentKeyHandler)
 
 	// 全部路由仅局域网来源（代码层强制，不只靠路由器不转发）
@@ -484,9 +483,9 @@ func serve() error {
 	addr := fmt.Sprintf(":%d", c.Port)
 	srv := &http.Server{Addr: addr, Handler: routes()}
 	if c.TLSMode == "https" {
-		fmt.Printf("OpenWake listening on https://0.0.0.0:%d (LAN only: admin + MCP + REST, do not port-forward)\n", c.Port)
+		fmt.Printf("OpenWake listening on https://0.0.0.0:%d (LAN only: admin + MCP, do not port-forward)\n", c.Port)
 		return srv.ListenAndServeTLS(tlsCertFile, tlsKeyFile)
 	}
-	fmt.Printf("OpenWake listening on http://0.0.0.0:%d (LAN only: admin + MCP + REST, do not port-forward)\n", c.Port)
+	fmt.Printf("OpenWake listening on http://0.0.0.0:%d (LAN only: admin + MCP, do not port-forward)\n", c.Port)
 	return srv.ListenAndServe()
 }

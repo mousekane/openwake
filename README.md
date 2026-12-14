@@ -1,14 +1,14 @@
 # OpenWake
 
-OpenWrt Docker 程序：DDNS + Wake-on-LAN + SSH 开关机 + MCP/REST agent 接入，
+OpenWrt Docker 程序：DDNS + Wake-on-LAN + SSH 开关机 + MCP agent 接入，
 全部收进一个 5155 端口，**仅局域网**。
 
 ## 架构
 
-- **只有一个端口 5155**：管理页（密码登录）+ MCP（`/mcp`）+ REST（`/api/v1/agent/*`）共用同一监听。
+- **只有一个端口 5155**：管理页（密码登录）+ MCP（`/mcp`）共用同一监听。
 - **仅局域网是代码层强制的**：所有路由只允许私有网段 / 回环 / 链路本地来源 IP，公网来源直接 403。
   不要把 5155（或任何端口）转发到外网——转发了公网也进不来，但没必要开这个口。
-- **AI agent 走 MCP 或 REST 双通道**：同一批能力、同一把 Bearer 密钥。密钥在 5155 管理页
+- **AI agent 只走 MCP**：一把 Bearer 密钥。密钥在 5155 管理页
   “Agent 接入”卡片生成/轮换/吊销，只回显一次，服务端只存 SHA-256 哈希。
 - 首次使用：在管理页设置管理密码、填好 PC 与 DDNS 配置，再生成 MCP 密钥给 agent 配置。
 
@@ -17,16 +17,16 @@ OpenWrt Docker 程序：DDNS + Wake-on-LAN + SSH 开关机 + MCP/REST agent 接�
 | 01 DDNS（IPv4 + IPv6，仅 Cloudflare API Token） | A / AAAA 记录独立开关，Token 权限 Zone:DNS:Edit，记录强制 DNS only，公网 IP 多源探测，默认 300 秒一轮 |
 | 02 Wake-on-LAN | 魔术包（FF×6 + MAC×16）发往配置广播地址 + 255.255.255.255 + /24 广播，端口 9 和 7 双发 |
 | 03 SSH 连局域网 Win PC | OpenSSH 直连，`shutdown /s /f /t 0` 关机、`shutdown /r /f /t 0` 重启，密码或私钥二选一 |
-| 04 管理页 + MCP + REST，端口 5155，仅局域网 | 内网 `http(s)://<内网IP>:5155`；http 默认，https 可用自带证书或自动生成自签名证书 |
+| 04 管理页 + MCP，端口 5155，仅局域网 | 内网 `http(s)://<内网IP>:5155`；http 默认，https 可用自带证书或自动生成自签名证书 |
 | a 绑定 Win PC 开关机状态 | 每 15 秒 ping + 3389/445/135/22 端口探测，页面实时轮询 |
 | b 一键开机 Win PC | WOL |
 | c 一键关机 Win PC | SSH |
 | d 一键重启 Win PC | SSH |
 | e 一键关机 OpenWrt | SSH 到宿主机执行 `poweroff`（二次确认） |
-| f AI agent 接管 | MCP（Streamable HTTP 无状态）+ REST，Bearer 密钥，写操作 5 秒冷却 + 审计日志（最近 100 条，持久化） |
+| f AI agent 接管 | MCP（Streamable HTTP 无状态），Bearer 密钥，写操作 5 秒冷却 + 审计日志（最近 100 条，持久化） |
 
 管理页有登录密码（bcrypt 存于容器内 `/data/config.json`），首次打开先设密码。
-MCP/REST 密钥与管理密码相互独立。
+MCP 密钥与管理密码相互独立。
 
 ## MCP 接入
 
@@ -73,31 +73,9 @@ MCP 客户端配置示例（以支持远程 MCP + 自定义请求头的客户端
 }
 ```
 
-## REST 接入
-
-与 MCP 同一批能力、同一把密钥，统一 JSON 返回（`ok` 字段）。地址基址
-`http://<OpenWrt-IP>:5155/api/v1/agent`：
-
-| 接口 | 方法 | 说明 |
-|---|---|---|
-| `/health` | GET | 健康检查，返回版本号 |
-| `/status` | GET | 全部 PC + OpenWrt 状态（不返回 IP/MAC） |
-| `/audit?limit=20` | GET | 审计日志 |
-| `/pc/{id}/wake` | POST | 发送 WOL 魔术包 |
-| `/pc/{id}/shutdown` | POST | SSH 关机 Win PC |
-| `/pc/{id}/restart` | POST | SSH 重启 Win PC |
-| `/openwrt/poweroff` | POST | SSH 关机 OpenWrt |
-| `/ddns/refresh` | POST | 立即刷新 DDNS |
-
-```bash
-KEY=owk_你的密钥
-curl -H "Authorization: Bearer $KEY" http://192.168.1.3:5155/api/v1/agent/status
-curl -X POST -H "Authorization: Bearer $KEY" http://192.168.1.3:5155/api/v1/agent/pc/pc1/wake
-```
-
 注意：
 
-- 写操作同一目标同一动作 5 秒内只放行一次（超限返回 429），并记审计日志
+- 写操作同一目标同一动作 5 秒内只放行一次，并记审计日志
   （`/data/audit.json`，最近 100 条，重启不丢）。
 - 密钥丢失无法找回（服务端只有哈希），在管理页重新生成即可，旧密钥立即失效。
 
@@ -147,7 +125,7 @@ docker compose pull && docker compose up -d
    **关闭 Windows 快速启动**（快速启动下关机是混合休眠，WOL 常失效）。
 3. **OpenWrt 关机**：宿主机 IP 留空时自动取容器默认网关（host 模式下即 OpenWrt 本身），
    填 root + 密码/私钥。
-4. **Agent 密钥**：管理页“Agent 接入”卡片生成密钥，填进 MCP/REST 客户端。
+4. **Agent 密钥**：管理页“Agent 接入”卡片生成密钥，填进 MCP 客户端。
 5. **不要转发任何端口到外网**。
    想给管理页加 HTTPS 可在页面配置里把协议切到 `https`（无证书时自动生成自签名证书，
    浏览器会提示不安全；要去掉提示就把正式证书放到 `/data/cert.pem` + `/data/key.pem` 并重启）。
@@ -163,7 +141,7 @@ OW_DATA_DIR=./data ./openwake   # 打开 http://127.0.0.1:5155
 
 ```
 main.go / config.go   配置与持久化（/data/config.json）
-agent.go              MCP + REST agent 接入、密钥、审计、冷却、局域网限制
+agent.go              MCP agent 接入、密钥、审计、冷却、局域网限制
 ddns.go               Cloudflare DDNS（A/AAAA 独立）
 wol.go                魔术包构造与广播发送
 ssh.go                SSH 执行 + ping/端口状态探测

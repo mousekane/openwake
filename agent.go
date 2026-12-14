@@ -1,7 +1,6 @@
 package main
 
-// Agent 接入层（v2.0.0）：MCP（Streamable HTTP 无状态）+ REST 双通道，
-// 共用同一批核心函数与同一把 Bearer 密钥。仅局域网：所有路由先过
+// Agent 接入层：只走 MCP（Streamable HTTP 无状态），一把 Bearer 密钥。仅局域网：所有路由先过
 // lanOnly 中间件（私有网段 + 回环 + 链路本地），公网来源直接拒绝，
 // 不依赖“路由器不转发端口”这一层。密钥在 5155 管理页生成/轮换/吊销，
 // 只回显一次，服务端只存 SHA-256 哈希（config.json 的 agent_key_hash）。
@@ -17,7 +16,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -128,7 +126,7 @@ func agentKeyHandler(w http.ResponseWriter, r *http.Request) {
 
 type auditEntry struct {
 	Time    string `json:"time"`
-	Source  string `json:"source"` // mcp | rest
+	Source  string `json:"source"` // 固定 mcp（旧审计记录可能有历史值）
 	Action  string `json:"action"`
 	Target  string `json:"target,omitempty"`
 	OK      bool   `json:"ok"`
@@ -202,7 +200,7 @@ func checkCooldown(key string) error {
 	return nil
 }
 
-// ---- 核心操作（MCP 与 REST 共用） ----
+// ---- 核心操作（MCP 工具调用） ----
 
 type agentError struct {
 	code int
@@ -235,8 +233,8 @@ func agentAudit(limit int) map[string]any {
 	return map[string]any{"ok": true, "entries": auditList(limit)}
 }
 
-// agentWrite 执行写操作：冷却 -> 执行 -> 审计。source 为 mcp/rest。
-func agentWrite(source, action, pcID string) (map[string]any, error) {
+// agentWrite 执行写操作：冷却 -> 执行 -> 审计。
+func agentWrite(action, pcID string) (map[string]any, error) {
 	target := pcID
 	if action == "openwrt_poweroff" {
 		target = "openwrt"
@@ -281,7 +279,7 @@ func agentWrite(source, action, pcID string) (map[string]any, error) {
 	}
 	entry := auditEntry{
 		Time:   time.Now().Format("2006-01-02 15:04:05"),
-		Source: source, Action: action, Target: target, OK: err == nil,
+		Source: "mcp", Action: action, Target: target, OK: err == nil,
 	}
 	if err != nil {
 		entry.Message = err.Error()
@@ -295,53 +293,6 @@ func agentWrite(source, action, pcID string) (map[string]any, error) {
 	appendAudit(entry)
 	go func() { time.Sleep(3 * time.Second); refreshStatuses() }()
 	return map[string]any{"ok": true, "message": msg, "action": action, "target": target}, nil
-}
-
-// ---- REST：/api/v1/agent/* ----
-
-func agentREST(w http.ResponseWriter, r *http.Request) {
-	if !requireAgentAuth(w, r) {
-		return
-	}
-	path := strings.TrimPrefix(r.URL.Path, "/api/v1/agent/")
-	respond := func(res map[string]any, err error) {
-		if err != nil {
-			code := 500
-			if ae, ok := err.(*agentError); ok {
-				code = ae.code
-			}
-			writeJSON(w, code, map[string]any{"ok": false, "error": err.Error()})
-			return
-		}
-		writeJSON(w, 200, res)
-	}
-	switch {
-	case path == "health" && r.Method == "GET":
-		respond(agentHealth(), nil)
-	case path == "status" && r.Method == "GET":
-		respond(agentStatus(), nil)
-	case path == "audit" && r.Method == "GET":
-		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-		respond(agentAudit(limit), nil)
-	case path == "openwrt/poweroff" && r.Method == "POST":
-		respond(agentWrite("rest", "openwrt_poweroff", ""))
-	case path == "ddns/refresh" && r.Method == "POST":
-		respond(agentWrite("rest", "ddns_refresh", ""))
-	case strings.HasPrefix(path, "pc/") && r.Method == "POST":
-		parts := strings.Split(strings.TrimPrefix(path, "pc/"), "/")
-		if len(parts) != 2 {
-			writeJSON(w, 404, map[string]any{"ok": false, "error": "not found"})
-			return
-		}
-		action := map[string]string{"wake": "pc_wake", "shutdown": "pc_shutdown", "restart": "pc_restart"}[parts[1]]
-		if action == "" {
-			writeJSON(w, 404, map[string]any{"ok": false, "error": "未知动作"})
-			return
-		}
-		respond(agentWrite("rest", action, parts[0]))
-	default:
-		writeJSON(w, 404, map[string]any{"ok": false, "error": "not found"})
-	}
 }
 
 // ---- MCP：POST /mcp，Streamable HTTP 无状态模式 ----
@@ -445,15 +396,15 @@ func mcpToolCall(params json.RawMessage) (any, *struct {
 	case "openwake_audit":
 		res = agentAudit(in.Arguments.Limit)
 	case "openwake_pc_wake":
-		res, err = agentWrite("mcp", "pc_wake", in.Arguments.PCID)
+		res, err = agentWrite("pc_wake", in.Arguments.PCID)
 	case "openwake_pc_shutdown":
-		res, err = agentWrite("mcp", "pc_shutdown", in.Arguments.PCID)
+		res, err = agentWrite("pc_shutdown", in.Arguments.PCID)
 	case "openwake_pc_restart":
-		res, err = agentWrite("mcp", "pc_restart", in.Arguments.PCID)
+		res, err = agentWrite("pc_restart", in.Arguments.PCID)
 	case "openwake_openwrt_poweroff":
-		res, err = agentWrite("mcp", "openwrt_poweroff", "")
+		res, err = agentWrite("openwrt_poweroff", "")
 	case "openwake_ddns_refresh":
-		res, err = agentWrite("mcp", "ddns_refresh", "")
+		res, err = agentWrite("ddns_refresh", "")
 	default:
 		return nil, &struct {
 			code int
