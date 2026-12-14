@@ -37,17 +37,32 @@ if [ -f docker-compose.yml ]; then
   echo "==> 已备份旧 docker-compose.yml：docker-compose.yml.bak-$STAMP"
 fi
 echo "==> 下载最新 docker-compose.yml"
+# 先下到临时文件、验过是新版（带 OPENWAKE_IMAGE 占位）才替换，失败不动现有 compose。
+# gh-proxy 有边缘缓存，刚推的新版可能还没刷新，所以带时间戳参数绕缓存；
+# 大陆直连 raw.githubusercontent.com 不可靠，只作最后兜底。
+TMP_COMPOSE="docker-compose.yml.download"
+rm -f "$TMP_COMPOSE"
+DOWNLOAD_OK=0
 if [ -n "$GH_PROXY" ]; then
-  curl -fsSL -o docker-compose.yml "${GH_PROXY}${COMPOSE_URL}" || true
-  # gh-proxy 有边缘缓存，刚推的新版 compose 可能还没刷新（旧版没有 OPENWAKE_IMAGE 占位），
-  # 拿到旧版就改直连 GitHub 重下，避免镜像地址被旧 compose 写死。
-  if ! grep -q 'OPENWAKE_IMAGE' docker-compose.yml 2>/dev/null; then
-    echo "==> 加速缓存是旧版 compose，改直连 GitHub 重下"
-    curl -fsSL -o docker-compose.yml "$COMPOSE_URL"
-  fi
-else
-  curl -fsSL -o docker-compose.yml "$COMPOSE_URL"
+  for URL in "${GH_PROXY}${COMPOSE_URL}?t=$(date +%s)" "${GH_PROXY}${COMPOSE_URL}"; do
+    if curl -fsSL -o "$TMP_COMPOSE" "$URL" && grep -q 'OPENWAKE_IMAGE' "$TMP_COMPOSE"; then
+      DOWNLOAD_OK=1
+      break
+    fi
+  done
 fi
+if [ "$DOWNLOAD_OK" != "1" ]; then
+  echo "==> 加速地址没拿到新版 compose，改直连 GitHub"
+  if curl -fsSL -o "$TMP_COMPOSE" "$COMPOSE_URL" && grep -q 'OPENWAKE_IMAGE' "$TMP_COMPOSE"; then
+    DOWNLOAD_OK=1
+  fi
+fi
+if [ "$DOWNLOAD_OK" != "1" ]; then
+  echo "下载 docker-compose.yml 失败，现有 compose 未动，请稍后重跑本脚本。" >&2
+  rm -f "$TMP_COMPOSE"
+  exit 1
+fi
+mv "$TMP_COMPOSE" docker-compose.yml
 # 把镜像地址写进 .env，compose 读它；以后手动 docker compose pull 也走同一镜像。
 write_image_env() {
   if [ -f .env ]; then
