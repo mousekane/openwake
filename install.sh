@@ -38,10 +38,13 @@ if [ -f docker-compose.yml ]; then
 fi
 echo "==> 下载最新 docker-compose.yml"
 if [ -n "$GH_PROXY" ]; then
-  curl -fsSL -o docker-compose.yml "${GH_PROXY}${COMPOSE_URL}" || {
-    echo "==> 加速地址下载失败，改直连 GitHub"
+  curl -fsSL -o docker-compose.yml "${GH_PROXY}${COMPOSE_URL}" || true
+  # gh-proxy 有边缘缓存，刚推的新版 compose 可能还没刷新（旧版没有 OPENWAKE_IMAGE 占位），
+  # 拿到旧版就改直连 GitHub 重下，避免镜像地址被旧 compose 写死。
+  if ! grep -q 'OPENWAKE_IMAGE' docker-compose.yml 2>/dev/null; then
+    echo "==> 加速缓存是旧版 compose，改直连 GitHub 重下"
     curl -fsSL -o docker-compose.yml "$COMPOSE_URL"
-  }
+  fi
 else
   curl -fsSL -o docker-compose.yml "$COMPOSE_URL"
 fi
