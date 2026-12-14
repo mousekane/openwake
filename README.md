@@ -3,16 +3,14 @@
 OpenWrt Docker 程序：DDNS + Wake-on-LAN + SSH 开关机 + MCP/REST agent 接入，
 全部收进一个 5155 端口，**仅局域网**。
 
-## v2.0.0 架构（重要，破坏性变更）
+## 架构
 
 - **只有一个端口 5155**：管理页（密码登录）+ MCP（`/mcp`）+ REST（`/api/v1/agent/*`）共用同一监听。
-- **v1.x 的 5055 外网无密码操作页已彻底删除**：不再监听 5055，没有公开页、没有 `/api/public/*`。
 - **仅局域网是代码层强制的**：所有路由只允许私有网段 / 回环 / 链路本地来源 IP，公网来源直接 403。
   不要把 5155（或任何端口）转发到外网——转发了公网也进不来，但没必要开这个口。
 - **AI agent 走 MCP 或 REST 双通道**：同一批能力、同一把 Bearer 密钥。密钥在 5155 管理页
   “Agent 接入”卡片生成/轮换/吊销，只回显一次，服务端只存 SHA-256 哈希。
-- 从 v1.5 升级：拉新镜像重启即可，旧 `config.json` 直接兼容（残留的 `public_port` 字段会被忽略）；
-  记得**删掉路由器/光猫上旧的 5055 端口转发**，并在管理页生成 MCP 密钥后给 agent 配置。
+- 首次使用：在管理页设置管理密码、填好 PC 与 DDNS 配置，再生成 MCP 密钥给 agent 配置。
 
 | 需求 | 实现 |
 |---|---|
@@ -111,7 +109,9 @@ curl -fsSL https://raw.githubusercontent.com/mousekane/openwake/main/install.sh 
 ```
 
 脚本会：备份已有 `data/config.json` 与旧 `docker-compose.yml`（带日期后缀，不清数据卷）、
-下载最新 compose、拉镜像并启动。重复执行即为升级。
+下载最新 compose、拉镜像并启动。重复执行即为升级。脚本默认走镜像加速拉取镜像
+（地址写进安装目录 `.env` 的 `OPENWAKE_IMAGE`，之后手动 `docker compose pull` 也走它），
+加速拉取失败时自动回退 `ghcr.io` 直连。
 
 或手动：
 
@@ -148,7 +148,7 @@ docker compose pull && docker compose up -d
 3. **OpenWrt 关机**：宿主机 IP 留空时自动取容器默认网关（host 模式下即 OpenWrt 本身），
    填 root + 密码/私钥。
 4. **Agent 密钥**：管理页“Agent 接入”卡片生成密钥，填进 MCP/REST 客户端。
-5. **不要转发任何端口到外网**；从 v1.x 升级的，删掉旧的 5055 转发。
+5. **不要转发任何端口到外网**。
    想给管理页加 HTTPS 可在页面配置里把协议切到 `https`（无证书时自动生成自签名证书，
    浏览器会提示不安全；要去掉提示就把正式证书放到 `/data/cert.pem` + `/data/key.pem` 并重启）。
 

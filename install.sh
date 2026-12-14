@@ -1,10 +1,29 @@
 #!/bin/sh
 # OpenWake 一键部署/升级：在 OpenWrt / Linux 上执行
-#   curl -fsSL https://raw.githubusercontent.com/mousekane/openwake/main/install.sh | sh
-# v2.0.0 起只有一个端口 5155（管理页 + MCP + REST），仅局域网，不要转发到外网。
+#   通用：
+#     curl -fsSL https://raw.githubusercontent.com/mousekane/openwake/main/install.sh | sh
+#   大陆加速（脚本与 compose 走自建 gh-proxy，镜像默认走 dockerproxy 镜像）：
+#     curl -fsSL https://gh.19901980.xyz/https://raw.githubusercontent.com/mousekane/openwake/main/install.sh | sh
+# 只有一个端口 5155（管理页 + MCP + REST），仅局域网，不要转发到外网。
 # 重复执行即升级：会先备份已有配置与旧 compose，不清数据卷、配置不丢。
+#
+# 可选环境变量：
+#   OPENWAKE_DIR       安装目录，默认 /opt/openwake
+#   OPENWAKE_IMAGE     镜像地址，默认 ghcr.dockerproxy.net/mousekane/openwake:latest
+#                      （ghcr.io 的大陆镜像，拉取快；失败自动回退 ghcr.io 直连）
+#   OPENWAKE_GH_PROXY  GitHub 文件加速前缀，默认 https://gh.19901980.xyz/
+#                      设为空字符串则直连 raw.githubusercontent.com
 set -e
 DIR="${OPENWAKE_DIR:-/opt/openwake}"
+GH_PROXY="${OPENWAKE_GH_PROXY-https://gh.19901980.xyz/}"
+COMPOSE_URL="https://raw.githubusercontent.com/mousekane/openwake/main/docker-compose.yml"
+if [ -n "${OPENWAKE_IMAGE:-}" ]; then
+  IMAGE="$OPENWAKE_IMAGE"
+  IMAGE_DEFAULTED=0
+else
+  IMAGE="ghcr.dockerproxy.net/mousekane/openwake:latest"
+  IMAGE_DEFAULTED=1
+fi
 STAMP="$(date +%Y%m%d-%H%M%S)"
 echo "==> 安装目录：$DIR"
 mkdir -p "$DIR/data"
@@ -18,13 +37,38 @@ if [ -f docker-compose.yml ]; then
   echo "==> 已备份旧 docker-compose.yml：docker-compose.yml.bak-$STAMP"
 fi
 echo "==> 下载最新 docker-compose.yml"
-curl -fsSL -o docker-compose.yml https://raw.githubusercontent.com/mousekane/openwake/main/docker-compose.yml
-echo "==> 拉取并启动（host 网络模式，端口 5155，仅局域网）"
-docker compose pull
+if [ -n "$GH_PROXY" ]; then
+  curl -fsSL -o docker-compose.yml "${GH_PROXY}${COMPOSE_URL}" || {
+    echo "==> 加速地址下载失败，改直连 GitHub"
+    curl -fsSL -o docker-compose.yml "$COMPOSE_URL"
+  }
+else
+  curl -fsSL -o docker-compose.yml "$COMPOSE_URL"
+fi
+# 把镜像地址写进 .env，compose 读它；以后手动 docker compose pull 也走同一镜像。
+write_image_env() {
+  if [ -f .env ]; then
+    grep -v '^OPENWAKE_IMAGE=' .env > .env.tmp || true
+    mv .env.tmp .env
+  fi
+  echo "OPENWAKE_IMAGE=$1" >> .env
+}
+write_image_env "$IMAGE"
+echo "==> 拉取并启动（host 网络模式，端口 5155，仅局域网；镜像 $IMAGE）"
+if ! docker compose pull; then
+  if [ "$IMAGE_DEFAULTED" = "1" ]; then
+    echo "==> 镜像加速拉取失败，回退 ghcr.io 直连"
+    IMAGE="ghcr.io/mousekane/openwake:latest"
+    write_image_env "$IMAGE"
+    docker compose pull
+  else
+    exit 1
+  fi
+fi
 docker compose up -d
 echo ""
 echo "完成！内网管理页：http://<OpenWrt-IP>:5155（有密码、有设置）"
 echo "首次打开先设置管理密码；然后在页面填：Cloudflare Token + 域名、Win PC 的 IP/MAC/SSH 账号。"
 echo "AI agent 接入：在管理页 Agent 接入卡片生成密钥，MCP 地址 http://<OpenWrt-IP>:5155/mcp。"
-echo "不要把任何端口转发到外网；从 v1.x 升级的请删掉路由器/光猫上旧的 5055 转发。"
+echo "不要把任何端口转发到外网。"
 echo "更新：重跑本脚本，或 cd $DIR && docker compose pull && docker compose up -d"
